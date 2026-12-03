@@ -47,9 +47,12 @@ call 3  execute    -> ok=True, expected outputs
 traceback parsing. Zero source edits.**
 
 The Python baseline has no static validator; the equivalent typo is a
-runtime `NameError` after partial execution. Counting the agent turns
-needed to diagnose it requires a live agent run, so we report **N/A**
-rather than inventing a number. The deterministic IR side is 3 calls.
+runtime `NameError` after partial execution. Run
+`python examples/python_failure_demo.py` to see it: no node id, no hint,
+no pre-run detection, and earlier work already spent. Counting the agent
+turns needed to diagnose it requires a live agent run, so we report
+**N/A** rather than inventing a number. The deterministic IR side is
+3 calls.
 
 ## Component reuse (measured)
 

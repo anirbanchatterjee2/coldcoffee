@@ -93,7 +93,9 @@ pre-run repair hints, and deterministic execution. See
 `examples/pipeline.json` is a branching ETL: schema enforcement, filtering,
 joins, regional rollups, tiering, events, and state. `pipeline_broken.json`
 contains one deliberate dangling ref. `examples/repair_demo.py` shows the
-3-call repair loop; `pipeline_baseline.py` is the Python equivalent.
+3-call repair loop; `examples/python_failure_demo.py` shows the same typo
+in Python failing at runtime with no hint; `pipeline_baseline.py` is the
+Python equivalent.
 
 ### 3. Subgraph composition as the killer feature — ✅ implemented
 
