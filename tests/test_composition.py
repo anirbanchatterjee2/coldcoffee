@@ -124,6 +124,53 @@ def test_optional_component_input_uses_default():
     assert r.ok and r.outputs["result"] == 370
 
 
+def test_component_can_call_another_component():
+    """Nested composition: a component body invokes another component.
+
+    Validation accepts it (top-level component map); execution must thread
+    that same map through the recursive body run, not look for a
+    ``components`` section on the component itself.
+    """
+    program = {
+        "version": "0.2", "name": "nested",
+        "inputs": [{"name": "items", "type": "list"}],
+        "components": {
+            "region_total": {
+                "inputs": [{"name": "items", "type": "list"},
+                           {"name": "region", "type": "str"}],
+                "nodes": [
+                    {"id": "f", "op": "filter_list",
+                     "args": {"items": {"input": "items"}, "field": {"const": "region"},
+                              "value": {"input": "region"}}},
+                    {"id": "s", "op": "sum_field",
+                     "args": {"items": {"ref": "f"}, "field": {"const": "amount"}}},
+                ],
+                "outputs": {"total": {"ref": "s"}},
+            },
+            "eu_total": {
+                "inputs": [{"name": "items", "type": "list"}],
+                "nodes": [
+                    {"id": "eu", "op": "call",
+                     "args": {"items": {"input": "items"}, "region": {"const": "EU"}},
+                     "params": {"component": "region_total"}},
+                ],
+                "outputs": {"total": {"ref": "eu"}},
+            },
+        },
+        "nodes": [{"id": "n", "op": "call", "args": {"items": {"input": "items"}},
+                   "params": {"component": "eu_total"}}],
+        "outputs": {"total": {"ref": "n"}},
+    }
+    assert engine.validate(program).ok
+    r = engine.execute(program, {"items": ITEMS})
+    assert r.ok and r.outputs["total"] == 370
+    # Outer call -> eu_total body call -> region_total body nodes.
+    outer = r.trace[0]
+    inner = outer.children[0]
+    assert inner.op == "call"
+    assert [c.id for c in inner.children] == ["f", "s"]
+
+
 def test_register_component_for_reuse():
     api = AgentAPI()
     reg = api.register_component(

@@ -89,9 +89,11 @@ class Engine:
             )
 
         ctx = Context(state=dict(state or {}))
-        return self._run_body(program, dict(inputs or {}), ctx, t0)
+        components = program.get("components") or {}
+        return self._run_body(program, dict(inputs or {}), ctx, t0, components)
 
-    def _run_body(self, program: dict, inputs: dict, ctx: Context, t0: float) -> ExecutionResult:
+    def _run_body(self, program: dict, inputs: dict, ctx: Context, t0: float,
+                  components: dict | None = None) -> ExecutionResult:
         env: dict[str, Any] = {}
         for spec in program.get("inputs", []):
             name = spec["name"]
@@ -111,7 +113,9 @@ class Engine:
                 env[name] = None
 
         trace: list[NodeTrace] = []
-        components = program.get("components", {}) or {}
+        # Components live on the top-level program; thread that map through
+        # recursive calls so a component may call another component.
+        components = components if components is not None else (program.get("components") or {})
 
         def resolve(arg) -> Any:
             if "const" in arg:
@@ -144,7 +148,7 @@ class Engine:
                 if comp is None:  # defensive: validation should have caught this
                     return self._fail(trace, nid, op, resolved, desc, nt0, t0, ctx, program,
                                       f"Unknown component {comp_name!r}.", "Validation should have rejected this.")
-                sub = self._run_body(comp, resolved, ctx, t0)
+                sub = self._run_body(comp, resolved, ctx, t0, components)
                 if not sub.ok:
                     inner = sub.error or {}
                     msg = inner.get("message", "component failed")
