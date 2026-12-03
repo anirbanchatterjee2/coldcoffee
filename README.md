@@ -52,7 +52,8 @@ python -m agent_minimiser.benchmark       # honest IR-vs-Python numbers
 
 Then the agent has tools: `list_primitives`, `create_app`, `validate`,
 `execute`, `diagnose`, `patch_app`, `register_component`,
-`register_app_as_component`, and more. See `docs/API.md`.
+`register_app_as_component`, and more. Copy-paste config:
+`examples/mcp_config.json`. See `docs/API.md`.
 
 ## The demo in 30 seconds
 

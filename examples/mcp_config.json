@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "coldcoffee": {
+      "command": "am-mcp",
+      "args": []
+    }
+  }
+}
