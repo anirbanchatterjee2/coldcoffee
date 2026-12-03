@@ -7,31 +7,36 @@ tests exist and pass (`python -m pytest`), not merely "written."
 
 - [x] Problem statement and design principles (`docs/ARCHITECTURE.md`)
 - [x] Overlap/novelty/hardest-problems analysis (`docs/ARCHITECTURE.md`)
+- [x] Positioning vs LangGraph/CrewAI, sandboxes, tool calling (`docs/POSITIONING.md`)
 - [x] IR schema + execution semantics (`docs/IR_SPEC.md`)
 - [x] Primitive library design (`docs/PRIMITIVES.md`)
 
 ## Phase 2 — Minimal Execution Engine ✅ DONE
 
 - [x] IR (`agent_minimiser/ir.py`) + type system (`types.py`)
-- [x] Primitive registry — 55 primitives (`primitives.py`)
-- [x] Static validation, 6 check classes (`ir.py`)
+- [x] Primitive registry — 66 primitives, 10 categories (`primitives.py`)
+- [x] Static validation, 8+ check classes (`ir.py`)
 - [x] Deterministic execution engine + traces (`engine.py`)
-- [x] Test suite — 24 tests (`tests/`)
-- [x] Working demo: order processing (`demo_order.py`, `examples/`)
+- [x] Test suite — 55 tests (`tests/`)
+- [x] Working demos: order processing + purchase pipeline (`examples/`)
 
-## Phase 3 — Agent Integration 🔶 PARTIAL (next priority)
+## Phase 3 — Agent Integration ✅ DONE (OSS slice)
 
 - [x] In-process `AgentAPI`: create/load/validate/execute/patch/diagnose (`agent_api.py`)
-- [x] JSON-file CLI (`cli.py`) as transport stand-in
-- [x] Repair loop proven in `test_agent_api_repair_loop`
-- [ ] MCP/HTTP transport over the same payloads
+- [x] **MCP stdio server** — `list_primitives`, `create_app`, `validate`,
+      `execute`, `explain`, `diagnose`, `patch_app`, `register_component`,
+      `register_app_as_component`, inventory tools (`mcp_server.py`)
+- [x] Repair loop proven end-to-end (`examples/repair_demo.py`, tests)
+- [x] **Subgraph composition**: `components` + `op: "call"`, nested traces,
+      cycle detection, output selection, app→component promotion
+- [x] Realistic pipeline demo with a deliberate broken fixture
 - [ ] Persistent app store + versioning/rollback
-- [ ] Component/subroutine composition (call a subgraph as a node)
-- [ ] More real-world demo apps (error paths, stateful flows)
+- [ ] HTTP transport alongside MCP
+- [ ] More demos (stateful workflows, error-containment scopes)
 
 ## Phase 4 — Human Interface 🔶 PARTIAL
 
-- [x] `explain()` narrative + text graph (`debugger.py`)
+- [x] `explain()` narrative (nested component steps) + text graph (`debugger.py`)
 - [ ] Web explorer: view IR, traces, state, history
 - [ ] Graphviz/SVG execution-graph visualizer
 - [ ] Human intervention hooks (approve/edit-and-resume)
@@ -46,20 +51,36 @@ tests exist and pass (`python -m pytest`), not merely "written."
 
 ## Phase 6 — Benchmarking 🔶 PARTIAL
 
-- [x] Harness + first honest result (`benchmark.py`, `docs/BENCHMARK.md`)
-- [ ] Modify/repair token metrics under agent runs
-- [ ] Multi-app + larger-program crossover study
+- [x] Harness + honest results for two demos (`benchmark.py`, `docs/BENCHMARK.md`)
+- [x] Deterministic repair-cost measurement (3 calls)
+- [x] Component-reuse measurement
+- [ ] Modify/repair token metrics under live agent runs
+- [ ] Larger-program crossover study
 - [ ] Human-comprehension study (IR+explain vs reading Python)
+
+## Deliberately deferred
+
+- **Compact surface syntax / LLM-facing DSL.** JSON remains canonical for
+  the validator and engine. A terser surface only makes sense after MCP
+  and composition see real use; designing syntax now would optimize the
+  wrong thing.
+- **Graph loops / branch-join merge nodes.** Iteration primitives cover
+  the common ETL shapes without the debugger cost.
+- **Container sandboxing.** The VM runs in-process and exposes only typed
+  primitives; OS capabilities arrive in Phase 5 behind gates.
 
 ## Decision log
 
+- **2026-12-04 — MCP is the distribution channel, not an SDK.** Zero-install
+  adoption for Claude Code/Cursor/OpenCode beats asking developers to
+  learn another Python client. Structured validation errors stay tool
+  results (not `isError`) so agents can branch on domain outcomes.
+- **2026-12-04 — Composition is a node op, not a syntax feature.**
+  `{"op": "call", "params": {"component": ...}}` reuses the existing arg
+  model, keeps validation total, and nests traces naturally.
+- **2026-12-04 — Keep JSON canonical; defer surface syntax.** See above.
 - **2026-11-08 — Python prototype, modular monolith, linear SSA schedule.**
-  Graph-parallel execution deferred until the loop/guard semantics are
-  proven; a straight-line env is easier to validate, trace, and
-  benchmark. JSON as the wire format (universal, diffable, zero-dep).
+  Graph-parallel execution deferred until loop/guard semantics are proven.
 - **2026-11-08 — `money` as float-backed but distinct.** Exact-Decimal
-  money is the right long-term call but overkill before the token
-  economics are known; the type distinction keeps the door open.
-- **2026-11-08 — No OS capabilities in v0.1.** The capability seam is
-  reserved in the registry, but nothing shipped touches disk, net, or
-  env. Smallest secure surface first.
+  money is right long-term but overkill before the economics are known.
+- **2026-11-08 — No OS capabilities yet.** Smallest secure surface first.

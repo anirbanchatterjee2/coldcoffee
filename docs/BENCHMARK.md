@@ -1,63 +1,88 @@
-# Benchmark Report — IR vs conventional Python (v0.1)
+# Benchmark Report — IR vs conventional Python
 
-Methodology is in `agent_minimiser/benchmark.py`; rerun it any time:
+Methodology lives in `agent_minimiser/benchmark.py`; rerun any time:
 
 ```
 python -m agent_minimiser.benchmark
 ```
 
-## Headline result (honest)
+## Payload cost to construct (measured)
 
-For this **16-node demo**, the IR payload is ~**2.1× larger** than the
-equivalent Python file:
+| Demo | IR chars | Python chars | IR approx. tokens | Python approx. tokens | Ratio |
+|---|---|---|---|---|---|
+| order_processing | 3,249 | 1,523 | 812 | 380 | **2.14× larger** |
+| purchase_pipeline | 4,180 | 1,790 | 1,045 | 447 | **2.34× larger** |
 
-| Metric | IR (`order_processing.json`) | Python (`order_processing.py`) |
-|---|---|---|
-| Characters | 3,249 | 1,523 |
-| Approx. tokens (chars/4) | 812 | 380 |
-| Lines | 36 | 37 |
-| Execution (1 run) | 0.40 ms | 0.58 ms |
-| Behaviour match | ✅ same total + message | ✅ same total + message |
+**No token-savings claim is made.** For programs this small, JSON's
+explicitness (every arg spelled as `{ref}/{input}/{const}`) costs more
+than Python's terse syntax. Anyone claiming otherwise without measuring
+is selling something.
 
-**No token-savings claim is made.** For a program this small, JSON's
-explicitness (every arg spelled out as `{ref}/{input}/{const}`) costs
-more than Python's terse syntax. Anyone telling you otherwise without
-measuring is selling something.
+## Behaviour equivalence (measured)
 
-## Where the IR does win on this demo
+| Demo | Same outputs? | IR exec (ms) | Python exec (ms) | IR nodes |
+|---|---|---|---|---|
+| order_processing | ✅ | ~1.2 | ~1.3 | 16 |
+| purchase_pipeline | ✅ | ~1.0 | ~1.6 | 15 + 3-node component |
 
-- **Validation before execution, with repair hints.** The IR fails
-  *before* running with `{"node": "n_email", "hint": "…"}`; the Python
-  baseline raises `ValueError` at runtime with no node context. Our
-  test suite proves the repair loop (break → diagnose → patch → rerun)
-  is a 4-call protocol; the Python equivalent is "read the traceback,
-  edit text, rerun, re-validate by hand."
-- **Trace = debuggability artifact.** Every IR run already records all
-  16 node I/Os. The Python baseline records nothing unless the author
-  adds logging — i.e., more code, more tokens.
-- **Deterministic, model-independent execution.** The engine, not the
-  model, decides semantics. Python semantics depend on whatever the
-  model happened to generate.
+Single-run timings are noisy; the engine is a Python interpreter, so
+execution time is not the differentiator. Correctness equivalence is:
+both implementations produce byte-identical outputs on the fixtures.
 
-## Where the IR should win at scale (hypotheses to test, not claims)
+## Repair loop (measured, deterministic)
 
-1. **Larger programs.** Python boilerplate (imports, defs, error
-   scaffolding) grows super-linearly with features; IR node cost grows
-   linearly. Crossover is expected well before "enterprise app" size.
-2. **Reuse.** Editing an IR graph is a `patch_app` of one node;
-   editing Python is re-emitting the file. Modify-cost, not
-   create-cost, is where agents actually spend tokens.
-3. **Fleets.** The 55-primitive registry is paid for once and reused
-   across every app the agent builds. Python re-derives it per file.
-4. **Repair iterations.** Each structured hint replaces a
-   traceback-reading + guess-edit cycle — the metric to watch is
-   *repairs to working*, not first-try tokens.
+`examples/pipeline_broken.json` contains one deliberate dangling ref
+(`n_qualifed`). The IR path:
+
+```
+call 1  load_app   -> valid=False
+          node=n_enriched
+          message=… unknown/future node 'n_qualifed'.
+          hint=Nodes execute in order; only prior nodes may be referenced.
+call 2  patch_app  -> valid=True
+call 3  execute    -> ok=True, expected outputs
+```
+
+**3 structured calls. Zero nodes executed before validation. Zero
+traceback parsing. Zero source edits.**
+
+The Python baseline has no static validator; the equivalent typo is a
+runtime `NameError` after partial execution. Counting the agent turns
+needed to diagnose it requires a live agent run, so we report **N/A**
+rather than inventing a number. The deterministic IR side is 3 calls.
+
+## Component reuse (measured)
+
+`region_summary` defines 3 nodes and is invoked twice in the pipeline:
+
+- 6 node executions from one 3-node definition.
+- A new caller adds **one** `call` node per use, not 3 duplicated nodes.
+- The component is validated once; every invocation reuses that proof.
+
+This is the structural reason composition should win at scale: definition
+cost is amortized, invocation cost is O(1) nodes.
+
+## Where the IR should win at scale (hypotheses, not claims)
+
+1. **Modify cost.** Editing an IR graph is a `patch_app` of one node;
+   editing Python is re-emitting or hand-editing a file. Agents spend
+   most tokens on modification, not first drafts.
+2. **Reuse.** The 66-primitive registry and registered components are
+   paid for once across every app; Python re-derives helpers per file.
+3. **Repair iterations.** Each structured hint replaces a
+   traceback-reading + guess-edit cycle. Track *repairs to working*, not
+   first-try tokens.
+4. **Fleets.** Many apps sharing primitives/components should show a
+   crossover where IR payload per app falls below Python.
 
 ## Metrics still to measure (Phase 6)
 
-Tokens to *modify* (not just construct), repair-iteration counts under
-realistic agent runs, time from spec to executing, memory, error
-classes only the IR can catch, and human time-to-understand with vs
-without `explain`. Until those exist, the thesis is **"promising
-mechanics, unproven economics"** — and the benchmark harness is the
-instrument that will prove or disprove it.
+- Tokens to *modify* (not just construct) under realistic agent runs.
+- Repair-iteration counts and time-to-working.
+- Larger-program crossover point.
+- Memory and concurrency behavior.
+- Human time-to-understand with vs without `explain`.
+
+Until those exist, the thesis is **"measured mechanics, unproven
+economics at scale"** — and this harness is the instrument that will
+prove or disprove it.

@@ -1,0 +1,19 @@
+{
+  "events": [
+    {"user_id": "u1", "kind": "purchase", "amount": 120},
+    {"user_id": "u2", "kind": "purchase", "amount": 80},
+    {"user_id": "u3", "kind": "purchase", "amount": 250},
+    {"user_id": "u4", "kind": "view", "amount": 0},
+    {"user_id": "u5", "kind": "purchase", "amount": 30},
+    {"user_id": "u6", "kind": "purchase", "amount": 500}
+  ],
+  "users": {
+    "u1": {"plan": "gold", "region": "EU", "email": "u1@example.com"},
+    "u2": {"plan": "silver", "region": "US", "email": "u2@example.com"},
+    "u3": {"plan": "gold", "region": "EU", "email": "u3@example.com"},
+    "u4": {"plan": "bronze", "region": "EU", "email": "u4@example.com"},
+    "u5": {"plan": "silver", "region": "EU", "email": "u5@example.com"},
+    "u6": {"plan": "gold", "region": "US", "email": "u6@example.com"}
+  },
+  "min_amount": 50
+}

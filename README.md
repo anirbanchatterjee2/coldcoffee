@@ -1,27 +1,61 @@
-# Agent Minimiser
+# Coldcoffee
 
-**An agent-native software construction and execution platform.**
+**A deterministic, statically validated execution VM for agent-authored workflows.**
 
-Agents construct applications directly in a compact, typed, verifiable
-machine representation (IR) and a model-independent engine executes
-them — no conventional source code as the primary artifact. Python
-implements the *engine* (a prototype choice); the *applications* are
-pure IR. 
+Agents compile intent into a typed graph (IR); Coldcoffee validates the
+whole graph *before* running it, executes deterministically, and returns
+a structured trace. No conventional source code as the primary artifact.
+
+> Coldcoffee is the OSS distribution of the **Agent Minimiser**
+> architecture. Python implements the VM (a prototype choice); the
+> applications themselves are pure IR.
+
+## Why it exists
+
+Agents today write Python, it fails mid-run, and they burn turns parsing
+tracebacks. Coldcoffee replaces that loop with:
+
+- **Pre-run validation** — dangling refs, type mismatches, unknown ops,
+  and component cycles are rejected before a single node executes, with
+  `{node, message, hint}` repair hints.
+- **Deterministic execution** — the VM, not the model, decides semantics.
+- **Subgraph composition** — compile a workflow once, register it as a
+  component, invoke it as one node forever.
+- **Free traces** — every run records per-node I/O, nested component
+  internals, events, and state, plus a markdown narrative.
 
 ## Quick start
 
 ```bash
 pip install -e .[dev]
-python -m pytest tests -q            # 24 tests
-python -m agent_minimiser.cli list   # 55-primitive catalogue
-python -m agent_minimiser.cli demo          # order demo, human-readable
-python -m agent_minimiser.cli run examples/order_processing.json
-python -m agent_minimiser.benchmark  # IR vs Python, honestly reported
+python -m pytest tests -q                 # 55 tests
+python -m agent_minimiser.cli list        # 66 typed primitives
+python -m agent_minimiser.cli demo        # order processing
+python -m agent_minimiser.cli pipeline    # branching ETL + components
+python examples/repair_demo.py            # 3-call repair loop
+python -m agent_minimiser.benchmark       # honest IR-vs-Python numbers
 ```
+
+## Use it from any MCP client (Claude Code, Cursor, OpenCode)
+
+```json
+{
+  "mcpServers": {
+    "coldcoffee": {
+      "command": "am-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+Then the agent has tools: `list_primitives`, `create_app`, `validate`,
+`execute`, `diagnose`, `patch_app`, `register_component`,
+`register_app_as_component`, and more. See `docs/API.md`.
 
 ## The demo in 30 seconds
 
-An agent composes 16 IR nodes from 55 verified primitives:
+An agent composes IR nodes from 66 verified primitives:
 
 ```json
 {"id": "n_subtotal", "op": "sum_line_total",
@@ -29,47 +63,68 @@ An agent composes 16 IR nodes from 55 verified primitives:
  "desc": "Subtotal = sum of price x qty"}
 ```
 
-The engine validates the whole graph (unknown op? dangling ref? type
-mismatch? — reported with repair hints *before* anything runs), executes
-it, and returns structured `outputs` + a per-node `trace` + a markdown
-`explain`. Full program: `examples/order_processing.json`.
+A realistic pipeline adds schema enforcement, filtering, joins, and a
+reusable regional-rollup component:
 
-```python
-from agent_minimiser import AgentAPI, ORDER_PROGRAM, SAMPLE_INPUTS
-
-api = AgentAPI()
-api.load_app(ORDER_PROGRAM)
-result = api.execute("order_processing", SAMPLE_INPUTS)
-assert result["ok"] and result["outputs"]["total"] == 99.0
+```json
+{"id": "n_eu", "op": "call",
+ "args": {"items": {"ref": "n_enriched"}, "region": {"const": "EU"}},
+ "params": {"component": "region_summary", "output": "total"},
+ "desc": "EU revenue via reusable component"}
 ```
 
-## Docs
+Break a ref and validation stops the run cold:
 
-- `docs/ARCHITECTURE.md` — feasibility, overlap with WASM/MLOps, novelty, hardest problems
-- `docs/IR_SPEC.md` — the IR schema and execution semantics
-- `docs/PRIMITIVES.md` — the typed primitive catalogue
-- `docs/API.md` — the agent interface and repair loop
-- `docs/BENCHMARK.md` — measured IR-vs-Python costs (no unproven claims)
-- `docs/ROADMAP.md` — phase status and decision log
+```
+node=n_enriched
+message=program: Arg 'items' references unknown/future node 'n_qualifed'.
+hint=Nodes execute in order; only prior nodes may be referenced.
+```
+
+Patch that one node, execute, done — 3 structured calls, no traceback.
+
+## Honest benchmark
+
+| Demo | IR payload | Python payload | Ratio |
+|---|---|---|---|
+| order_processing | 812 approx. tokens | 380 | 2.14× larger |
+| purchase_pipeline | 1,045 approx. tokens | 447 | 2.34× larger |
+
+**No token-savings claim for small demos.** Coldcoffee wins on pre-run
+validation, structured repair, deterministic traces, and component reuse.
+Read `docs/BENCHMARK.md` for the measured trade-offs.
 
 ## Status
 
 | Area | Status |
 |---|---|
-| IR + validator + engine + traces | ✅ Implemented, tested |
-| Primitive library (55 ops, 9 categories) | ✅ Implemented, tested |
-| Order-processing demo (IR only) | ✅ Works end-to-end |
-| Agent API + repair loop | 🔶 In-process + CLI (MCP next) |
-| Semantic debugger (narrative + text graph) | 🔶 Web explorer next |
+| IR v0.2 + validator + engine + traces | ✅ Implemented, tested |
+| 66 primitives / 10 categories | ✅ Implemented, tested |
+| Subgraph components (`op: "call"`) | ✅ Implemented, tested |
+| MCP stdio server | ✅ Implemented, tested |
+| Order + pipeline demos, broken-repair demo | ✅ Works end-to-end |
+| Semantic debugger (nested narrative + text graph) | 🔶 Web explorer next |
 | OS capabilities / concurrency / Rust core | ⬜ Phase 5, seam reserved |
+| Compact surface syntax | ⬜ Deliberately deferred |
+
+## Docs
+
+- `docs/POSITIONING.md` — why this exists, how it compares, OSS strategy
+- `docs/ARCHITECTURE.md` — feasibility, overlap, novelty, hardest problems
+- `docs/IR_SPEC.md` — IR v0.2 schema, components, execution semantics
+- `docs/PRIMITIVES.md` — typed primitive catalogue
+- `docs/API.md` — Python API, MCP server, repair loop
+- `docs/BENCHMARK.md` — measured IR-vs-Python costs
+- `docs/ROADMAP.md` — phase status and decision log
 
 ## Layout
 
 ```
-agent_minimiser/   engine (ir, types, primitives, engine, debugger, agent_api, cli, benchmark)
-examples/          order_processing.json (IR), order_processing.py (baseline), inputs
-tests/             engine, primitives, demo suites (24 tests)
-docs/              architecture, IR spec, primitives, API, benchmark, roadmap
+agent_minimiser/   ir, types, primitives, engine, debugger, agent_api, mcp_server, cli, benchmark
+examples/          pipeline.json, pipeline_broken.json, order_processing.json,
+                   *_baseline.py, repair_demo.py, inputs
+tests/             engine, primitives, composition, pipeline, MCP, demo (55 tests)
+docs/              positioning, architecture, IR spec, primitives, API, benchmark, roadmap
 ```
 
-MIT licensed. Built incrementally per the project roadmap — see `docs/ROADMAP.md`.
+MIT licensed. Built incrementally per `docs/ROADMAP.md`.

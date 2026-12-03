@@ -11,9 +11,9 @@ def call(op: str, args: dict, params: dict | None = None):
 
 def test_registry_covers_categories():
     cats = {p.category for p in REGISTRY.values()}
-    assert {"arithmetic", "compare", "logic", "string", "data",
+    assert {"arithmetic", "compare", "logic", "string", "data", "iteration",
             "validation", "conversion", "state", "events"} <= cats
-    assert len(REGISTRY) >= 40
+    assert len(REGISTRY) >= 60
 
 
 def test_arithmetic():
@@ -105,3 +105,33 @@ def test_state_events_log():
     assert REGISTRY["emit"].func(ctx, {"payload": 1}, {"event": "e1"}) == "e1"
     assert ctx.events == [{"event": "e1", "payload": 1}]
     assert "info: hi" in REGISTRY["log"].func(ctx, {"message": "hi"}, {})
+
+
+def test_iteration_ops():
+    items = [{"r": "EU", "amount": 10}, {"r": "US", "amount": 5}, {"r": "EU", "amount": 7}]
+    assert call("filter_list", {"items": items, "field": "r", "value": "EU"}) == [items[0], items[2]]
+    assert call("filter_list", {"items": items, "field": "amount", "value": 7}, {"op": "ge"}) == [items[0], items[2]]
+    assert call("pluck", {"items": items, "field": "amount"}) == [10, 5, 7]
+    assert call("group_sum", {"items": items, "key": "r", "value": "amount"}) == {"EU": 17, "US": 5}
+    assert call("dedupe", {"items": items, "field": "r"}) == [items[0], items[1]]
+    assert call("sort_by", {"items": items, "field": "amount"}, {"desc": True}) == [items[0], items[2], items[1]]
+    assert call("slice_list", {"items": items}, {"start": 1, "end": 3}) == items[1:3]
+    assert call("any_true", {"items": [{"ok": False}, {"ok": True}], "field": "ok"}) is True
+    assert call("all_true", {"items": [{"ok": False}, {"ok": True}], "field": "ok"}) is False
+
+    joined = call("join_lookup", {"items": items, "key": "r", "table": {"EU": {"name": "Europe"}}})
+    assert joined[0]["name"] == "Europe"
+    assert "name" not in joined[1]
+
+    with pytest.raises(PrimitiveError, match="Unknown filter op"):
+        call("filter_list", {"items": items, "field": "r", "value": "EU"}, {"op": "weird"})
+
+
+def test_schema_ops():
+    ok = [{"a": 1}]
+    assert call("require_fields", {"items": ok, "fields": ["a"]}) is True
+    with pytest.raises(PrimitiveError, match="missing required fields"):
+        call("require_fields", {"items": [{}], "fields": ["a"]})
+    assert call("require_type", {"items": ok, "field": "a", "expected": "int"}) is True
+    with pytest.raises(PrimitiveError, match="expected int"):
+        call("require_type", {"items": [{"a": "x"}], "field": "a", "expected": "int"})

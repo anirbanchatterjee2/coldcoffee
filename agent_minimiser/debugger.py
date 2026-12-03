@@ -18,6 +18,22 @@ def _short(value, limit: int = 80) -> str:
     return s if len(s) <= limit else s[: limit] + "…"
 
 
+def _render_step(t, depth: int = 0) -> list[str]:
+    """Render one trace node, recursing into component-call children."""
+    indent = "  " * depth
+    why = f" — {t.desc}" if t.desc else ""
+    if t.status == "skipped":
+        head = f"{indent}- `{t.id}` (`{t.op}`) — **skipped** (guard false){why}"
+    elif t.status == "ok":
+        head = f"{indent}- `{t.id}` (`{t.op}`) — produced {_short(t.output)}{why}"
+    else:
+        head = f"{indent}- `{t.id}` (`{t.op}`) — **failed**: {t.error}{why}"
+    lines = [head]
+    for child in getattr(t, "children", []) or []:
+        lines.extend(_render_step(child, depth + 1))
+    return lines
+
+
 def explain(result, inputs: dict | None = None, name: str = "") -> str:
     """Render a human-readable execution narrative as markdown."""
     name = name or getattr(result, "program_name", "") or "program"
@@ -36,13 +52,7 @@ def explain(result, inputs: dict | None = None, name: str = "") -> str:
     if not result.trace:
         lines.append("- _(no nodes executed)_")
     for t in result.trace:
-        why = f" — {t.desc}" if t.desc else ""
-        if t.status == "skipped":
-            lines.append(f"- `{t.id}` (`{t.op}`) — **skipped** (guard false){why}")
-        elif t.status == "ok":
-            lines.append(f"- `{t.id}` (`{t.op}`) — produced {_short(t.output)}{why}")
-        else:
-            lines.append(f"- `{t.id}` (`{t.op}`) — **failed**: {t.error}{why}")
+        lines.extend(_render_step(t))
 
     if result.events:
         lines.append("\n**Events:** " + ", ".join(str(e) for e in result.events))
@@ -76,8 +86,18 @@ def render_graph_text(program: dict) -> str:
             if isinstance(a, dict) and len(a) == 1:
                 deps.append(f"{k}={next(iter(a.values()))}")
         guard = " [guarded]" if "guard" in n else ""
-        lines.append(f"  {n['id']}: {n['op']}({', '.join(deps) or '—'}){guard}")
+        op_label = n["op"]
+        if n["op"] == "call":
+            params = n.get("params", {}) or {}
+            op_label = f"call[{params.get('component')}]"
+            if params.get("output"):
+                op_label += f".{params['output']}"
+        lines.append(f"  {n['id']}: {op_label}({', '.join(deps) or '—'}){guard}")
         if n.get("desc"):
             lines.append(f"      _{n['desc']}_")
+    comps = program.get("components") or {}
+    if comps:
+        lines.append("components: " + ", ".join(
+            f"{name}({len(c.get('nodes', []))} nodes)" for name, c in comps.items()))
     lines.append("outputs: " + (", ".join(program.get("outputs", {}).keys()) or "(none)"))
     return "\n".join(lines)

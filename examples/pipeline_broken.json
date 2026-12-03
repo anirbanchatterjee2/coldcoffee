@@ -1,0 +1,50 @@
+{
+  "version": "0.2",
+  "name": "purchase_pipeline",
+  "description": "BROKEN ON PURPOSE: one dangling node reference. Static validation catches it before any node runs.",
+  "inputs": [
+    {"name": "events", "type": "list", "required": true},
+    {"name": "users", "type": "map", "required": true},
+    {"name": "min_amount", "type": "float", "required": false, "default": 50}
+  ],
+  "components": {
+    "region_summary": {
+      "description": "Filter enriched purchases to one region and total them.",
+      "inputs": [
+        {"name": "items", "type": "list"},
+        {"name": "region", "type": "str"}
+      ],
+      "nodes": [
+        {"id": "c_filtered", "op": "filter_list", "args": {"items": {"input": "items"}, "field": {"const": "region"}, "value": {"input": "region"}}, "params": {"op": "eq"}, "desc": "Purchases in this region"},
+        {"id": "c_total", "op": "sum_field", "args": {"items": {"ref": "c_filtered"}, "field": {"const": "amount"}}, "desc": "Revenue in region"},
+        {"id": "c_count", "op": "count", "args": {"items": {"ref": "c_filtered"}}, "desc": "Purchases in region"}
+      ],
+      "outputs": {"total": {"ref": "c_total"}, "count": {"ref": "c_count"}}
+    }
+  },
+  "nodes": [
+    {"id": "n_events", "op": "require_nonempty", "args": {"v": {"input": "events"}}, "params": {"name": "events"}, "desc": "Batch is non-empty"},
+    {"id": "n_fields", "op": "require_fields", "args": {"items": {"input": "events"}, "fields": {"const": ["user_id", "kind", "amount"]}}, "desc": "Every event has the required schema"},
+    {"id": "n_amounts", "op": "require_type", "args": {"items": {"input": "events"}, "field": {"const": "amount"}, "expected": {"const": "float"}}, "desc": "amount is numeric"},
+    {"id": "n_purchases", "op": "filter_list", "args": {"items": {"input": "events"}, "field": {"const": "kind"}, "value": {"const": "purchase"}}, "params": {"op": "eq"}, "desc": "Keep purchase events"},
+    {"id": "n_qualified", "op": "filter_list", "args": {"items": {"ref": "n_purchases"}, "field": {"const": "amount"}, "value": {"input": "min_amount"}}, "params": {"op": "ge"}, "desc": "Keep purchases >= min_amount"},
+    {"id": "n_enriched", "op": "join_lookup", "args": {"items": {"ref": "n_qualifed"}, "key": {"const": "user_id"}, "table": {"input": "users"}}, "desc": "Enrich events with user records"},
+    {"id": "n_eu", "op": "call", "args": {"items": {"ref": "n_enriched"}, "region": {"const": "EU"}}, "params": {"component": "region_summary", "output": "total"}, "desc": "EU revenue via reusable component"},
+    {"id": "n_us", "op": "call", "args": {"items": {"ref": "n_enriched"}, "region": {"const": "US"}}, "params": {"component": "region_summary", "output": "total"}, "desc": "US revenue via reusable component"},
+    {"id": "n_combined", "op": "add", "args": {"a": {"ref": "n_eu"}, "b": {"ref": "n_us"}}, "desc": "Combined EU+US revenue"},
+    {"id": "n_hot", "op": "ge", "args": {"a": {"ref": "n_combined"}, "b": {"const": 1000}}, "desc": "Revenue qualifies for gold tier"},
+    {"id": "n_tier", "op": "select", "args": {"cond": {"ref": "n_hot"}, "then": {"const": "gold"}, "otherwise": {"const": "standard"}}, "desc": "Account tier"},
+    {"id": "n_count", "op": "count", "args": {"items": {"ref": "n_qualified"}}, "desc": "Qualified purchase count"},
+    {"id": "n_summary", "op": "template", "args": {"text": {"const": "Processed {count} qualified purchases; EU ${eu}, US ${us}; tier {tier}."}, "count": {"ref": "n_count"}, "eu": {"ref": "n_eu"}, "us": {"ref": "n_us"}, "tier": {"ref": "n_tier"}}, "desc": "Batch summary"},
+    {"id": "n_state", "op": "state_set", "args": {"key": {"const": "last_pipeline_run"}, "value": {"ref": "n_count"}}, "desc": "Record batch size in state"},
+    {"id": "n_event", "op": "emit", "args": {"payload": {"ref": "n_combined"}}, "params": {"event": "pipeline_completed"}, "desc": "Emit pipeline_completed"}
+  ],
+  "outputs": {
+    "summary": {"ref": "n_summary"},
+    "tier": {"ref": "n_tier"},
+    "eu_revenue": {"ref": "n_eu"},
+    "us_revenue": {"ref": "n_us"},
+    "qualified_count": {"ref": "n_count"},
+    "status": {"const": "completed"}
+  }
+}

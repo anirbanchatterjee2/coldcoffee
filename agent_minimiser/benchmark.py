@@ -1,13 +1,15 @@
-"""Benchmark harness: IR construction cost vs conventional Python.
+"""Benchmark harness: IR construction/repair cost vs conventional Python.
 
-Counts reproducible proxies (characters, approximate tokens = chars/4,
-node count, execution ms) for the *same* order-processing behaviour
-expressed two ways:
-  A. Agent Minimiser IR (``examples/order_processing.json``)
-  B. Equivalent conventional Python (``examples/order_processing.py``)
+Measures reproducible proxies for the same behaviour expressed two ways:
+  A. Coldcoffee IR (``examples/*.json``)
+  B. Conventional Python (``examples/*_baseline.py`` / ``order_processing.py``)
+
+Reports payload size (chars / approx. tokens = chars/4), behaviour
+equivalence, execution time, component reuse, and the deterministic
+repair-loop call count. It deliberately does **not** claim LLM-turn
+savings that require a live agent run — see docs/BENCHMARK.md.
 
 Run: ``python -m agent_minimiser.benchmark``
-See ``docs/BENCHMARK.md`` for methodology and caveats.
 """
 
 from __future__ import annotations
@@ -17,60 +19,118 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-IR_PATH = ROOT / "examples" / "order_processing.json"
-PY_PATH = ROOT / "examples" / "order_processing.py"
+EX = ROOT / "examples"
+
+DEMOS = [
+    {
+        "name": "order_processing",
+        "ir": EX / "order_processing.json",
+        "py": EX / "order_processing.py",
+        "py_func": "process_order",
+        "inputs": EX / "order_inputs.json",
+    },
+    {
+        "name": "purchase_pipeline",
+        "ir": EX / "pipeline.json",
+        "py": EX / "pipeline_baseline.py",
+        "py_func": "run_pipeline",
+        "inputs": EX / "pipeline_inputs.json",
+    },
+]
 
 
 def approx_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
-def main() -> None:
-    ir_text = IR_PATH.read_text(encoding="utf-8")
-    py_text = PY_PATH.read_text(encoding="utf-8")
+def _run_python(path: Path, func: str, inputs: dict):
+    ns: dict = {}
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    return ns[func](**inputs)
 
+
+def _repair_cost(api, broken_path: Path, inputs: dict) -> dict:
+    """Count the deterministic calls needed to go broken -> executing."""
+    calls = 0
+    broken = json.loads(broken_path.read_text(encoding="utf-8"))
+    loaded = api.load_app(broken)
+    calls += 1
+    if loaded["valid"]:
+        return {"calls": calls, "note": "fixture unexpectedly valid"}
+    first = loaded["errors"][0]
+    api.patch_app(
+        "purchase_pipeline", "n_enriched",
+        {"args": {"items": {"ref": "n_qualified"}, "key": {"const": "user_id"},
+                  "table": {"input": "users"}}},
+    )
+    calls += 1
+    result = api.execute("purchase_pipeline", inputs)
+    calls += 1
+    return {"calls": calls, "node": first["node"], "message": first["message"],
+            "hint": first["hint"], "repaired_ok": result["ok"]}
+
+
+def main() -> None:
     from .agent_api import AgentAPI
-    from .demo_order import SAMPLE_INPUTS
 
     api = AgentAPI()
-    program = json.loads(ir_text)
-    t0 = time.perf_counter()
-    result = api.execute(program, SAMPLE_INPUTS)
-    ir_ms = (time.perf_counter() - t0) * 1000
 
-    # Run the Python equivalent in-process (no subprocess needed).
-    namespace: dict = {}
-    t0 = time.perf_counter()
-    exec(compile(py_text, str(PY_PATH), "exec"), namespace)
-    py_result = namespace["process_order"](**SAMPLE_INPUTS)
-    py_ms = (time.perf_counter() - t0) * 1000
+    print("=== Payload cost to construct (lower is cheaper) ===")
+    print(f"{'demo':<22} {'IR chars':>9} {'PY chars':>9} {'IR tok':>7} {'PY tok':>7} {'IR/PY':>6}")
+    payload = {}
+    for d in DEMOS:
+        ir_text = d["ir"].read_text(encoding="utf-8")
+        py_text = d["py"].read_text(encoding="utf-8")
+        ir_t, py_t = approx_tokens(ir_text), approx_tokens(py_text)
+        payload[d["name"]] = (ir_t, py_t)
+        print(f"{d['name']:<22} {len(ir_text):>9} {len(py_text):>9} "
+              f"{ir_t:>7} {py_t:>7} {ir_t / py_t:>6.2f}x")
 
-    ir_result = result["outputs"]
-    match = (
-        abs(float(ir_result.get("total", -1)) - float(py_result.get("total", -2))) < 0.01
-        and ir_result.get("confirmation") == py_result.get("confirmation")
-    )
+    print("\n=== Behaviour equivalence + execution ===")
+    print(f"{'demo':<22} {'match':>6} {'IR ms':>8} {'PY ms':>8} {'nodes':>6}")
+    for d in DEMOS:
+        program = json.loads(d["ir"].read_text(encoding="utf-8"))
+        inputs = json.loads(d["inputs"].read_text(encoding="utf-8"))
+        t0 = time.perf_counter()
+        ir_res = api.execute(program, inputs)
+        ir_ms = (time.perf_counter() - t0) * 1000
+        t0 = time.perf_counter()
+        py_res = _run_python(d["py"], d["py_func"], inputs)
+        py_ms = (time.perf_counter() - t0) * 1000
+        match = ir_res["ok"] and ir_res["outputs"] == py_res
+        print(f"{d['name']:<22} {'yes' if match else 'NO':>6} {ir_ms:>8.2f} "
+              f"{py_ms:>8.2f} {len(program['nodes']):>6}")
+        if not match:
+            print(f"  IR: {ir_res['outputs']}\n  PY: {py_res}")
 
-    rows = [
-        ("IR characters", len(ir_text), len(py_text)),
-        ("IR approx. tokens (chars/4)", approx_tokens(ir_text), approx_tokens(py_text)),
-        ("Lines", ir_text.count("\n") + 1, py_text.count("\n") + 1),
-        ("IR nodes (no equivalent in Python)", len(program["nodes"]), "—"),
-    ]
-    print("=== Agent Minimiser vs conventional Python (order_processing) ===")
-    print(f"{'metric':<36} {'IR':>14} {'Python':>14}")
-    for label, a, b in rows:
-        print(f"{label:<36} {str(a):>14} {str(b):>14}")
-    print(f"{'Execution ms (1 run)':<36} {ir_ms:>14.2f} {py_ms:>14.2f}")
-    print(f"{'Behaviour match (total+message)':<36} {'yes' if match else 'NO — investigate':>14}")
-    if not match:
-        print(f"  IR: {ir_result}\n  PY: {py_result}")
-    else:
-        print(f"\nBoth produce total=${ir_result['total']} and:")
-        print(f"  {ir_result['confirmation']}")
-    print("\nNote: token counts here are the *payload* cost only. The IR's")
-    print("advantage compounds on reuse (primitives are pre-verified and")
-    print("never re-emitted) and on repair (structured hints vs stack traces).")
+    print("\n=== Component reuse (purchase_pipeline) ===")
+    program = json.loads((EX / "pipeline.json").read_text(encoding="utf-8"))
+    comp = program["components"]["region_summary"]
+    invocations = sum(1 for n in program["nodes"] if n["op"] == "call")
+    print(f"  component '{'region_summary'}' defines {len(comp['nodes'])} nodes; "
+          f"invoked {invocations}x -> {len(comp['nodes']) * invocations} node executions "
+          f"from one definition.")
+    print(f"  A new caller adds one node per use (op 'call'), not {len(comp['nodes'])} nodes.")
+
+    print("\n=== Repair loop (pipeline_broken) ===")
+    inputs = json.loads((EX / "pipeline_inputs.json").read_text(encoding="utf-8"))
+    repair = _repair_cost(AgentAPI(), EX / "pipeline_broken.json", inputs)
+    print(f"  deterministic calls: {repair['calls']} (validate, patch, execute)")
+    print(f"  caught before execution at node: {repair.get('node')}")
+    print(f"  message: {repair.get('message')}")
+    print(f"  hint:    {repair.get('hint')}")
+    print(f"  repaired and executed: {repair.get('repaired_ok')}")
+    print("  Python baseline: no static validator; the equivalent typo surfaces")
+    print("  as a runtime NameError/traceback after partial execution (N/A to")
+    print("  count deterministically without a live agent run).")
+
+    print("\n=== Honest summary ===")
+    for name, (ir_t, py_t) in payload.items():
+        verdict = "larger" if ir_t > py_t else "smaller"
+        print(f"  {name}: IR payload is {ir_t / py_t:.2f}x {verdict} than Python.")
+    print("  IR does not win on raw payload for small demos. It wins on")
+    print("  pre-run validation, structured repair, deterministic traces, and")
+    print("  component reuse — measured above, not assumed.")
 
 
 if __name__ == "__main__":

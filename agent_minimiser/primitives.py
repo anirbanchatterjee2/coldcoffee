@@ -154,19 +154,24 @@ def _min_max(which):
 
 def _cmp(op):
     def fn(ctx, args, params):
-        a, b = _num2(args, "a", "b") if op not in ("eq", "ne") or isinstance(args.get("a"), (int, float)) and not isinstance(args.get("a"), bool) else (args["a"], args["b"])
+        a, b = args["a"], args["b"]
         if op == "eq":
             return a == b
         if op == "ne":
             return a != b
-        if op == "lt":
-            return a < b
-        if op == "le":
-            return a <= b
-        if op == "gt":
-            return a > b
-        if op == "ge":
-            return a >= b
+        try:
+            if op == "lt":
+                return a < b
+            if op == "le":
+                return a <= b
+            if op == "gt":
+                return a > b
+            if op == "ge":
+                return a >= b
+        except TypeError:
+            raise PrimitiveTypeError(
+                f"Cannot order {type(a).__name__} and {type(b).__name__} with {op!r}.",
+                hint="Both operands must be the same ordered type (numeric or str).")
     return fn
 
 
@@ -307,7 +312,9 @@ def _sum_field(ctx, args, params):
             raise PrimitiveError(f"items[{i}] missing field '{field_name}'.", hint=f"Ensure every item has '{field_name}'.")
         v = item[field_name]
         if isinstance(v, bool) or not isinstance(v, (int, float)):
-            raise PrimitiveTypeError(f"items[{i}]['{field_name}'] must be numeric, got {v!r}.")
+            raise PrimitiveTypeError(
+                f"items[{i}]['{field_name}'] must be numeric, got {v!r}.",
+                hint=f"Coerce or clean '{field_name}' to a number (e.g. require_type) before summing.")
         total += v
     return total
 
@@ -325,7 +332,9 @@ def _sum_line_total(ctx, args, params):
             if f not in item:
                 raise PrimitiveError(f"items[{i}] missing '{f}'.", hint=f"Ensure every item has '{f}'.")
             if isinstance(item[f], bool) or not isinstance(item[f], (int, float)):
-                raise PrimitiveTypeError(f"items[{i}]['{f}'] must be numeric, got {item[f]!r}.")
+                raise PrimitiveTypeError(
+                    f"items[{i}]['{f}'] must be numeric, got {item[f]!r}.",
+                    hint=f"Coerce or clean '{f}' to a number before summing line totals.")
         total += item["price"] * item["qty"]
     return total
 
@@ -486,6 +495,180 @@ def _log(ctx, args, params):
     return f"{params.get('level','info')}: {_text(args,'message')}"
 
 
+# --- iteration (list transforms) ----------------------------------------------
+
+def _map_item(item, field_name, i) -> Any:
+    if not isinstance(item, dict):
+        raise PrimitiveError(f"items[{i}] must be a map, got {type(item).__name__}.",
+                             hint="Iteration primitives expect a list of objects.")
+    if field_name not in item:
+        raise PrimitiveError(f"items[{i}] missing field '{field_name}'.",
+                             hint=f"Ensure every item has '{field_name}' (use require_fields first).")
+    return item[field_name]
+
+
+def _apply_filter_op(op: str, value, target, i: int, field_name: str) -> bool:
+    try:
+        if op == "eq":
+            return value == target
+        if op == "ne":
+            return value != target
+        if op == "lt":
+            return value < target
+        if op == "le":
+            return value <= target
+        if op == "gt":
+            return value > target
+        if op == "ge":
+            return value >= target
+        if op == "contains":
+            return target in value
+        if op == "in":
+            return value in target
+    except TypeError:
+        raise PrimitiveTypeError(
+            f"items[{i}]['{field_name}'] ({type(value).__name__}) cannot be compared to "
+            f"{type(target).__name__} with op {op!r}.",
+            hint="Ensure the field and value share a comparable type.")
+    raise PrimitiveError(f"Unknown filter op {op!r}.",
+                         hint="Use one of: eq, ne, lt, le, gt, ge, contains, in.")
+
+
+def _filter_list(ctx, args, params):
+    items = _lst(args, "items")
+    field_name = _text(args, "field")
+    op = params.get("op", "eq")
+    target = args["value"]
+    return [item for i, item in enumerate(items)
+            if _apply_filter_op(op, _map_item(item, field_name, i), target, i, field_name)]
+
+
+def _pluck(ctx, args, params):
+    items = _lst(args, "items")
+    field_name = _text(args, "field")
+    return [_map_item(item, field_name, i) for i, item in enumerate(items)]
+
+
+def _group_sum(ctx, args, params):
+    items = _lst(args, "items")
+    key_field = _text(args, "key")
+    value_field = _text(args, "value")
+    out: dict = {}
+    for i, item in enumerate(items):
+        k = _map_item(item, key_field, i)
+        v = _map_item(item, value_field, i)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise PrimitiveTypeError(f"items[{i}]['{value_field}'] must be numeric, got {v!r}.",
+                                     hint=f"Coerce '{value_field}' to a number first.")
+        out[k] = out.get(k, 0) + v
+    return out
+
+
+def _dedupe(ctx, args, params):
+    items = _lst(args, "items")
+    field_name = _text(args, "field")
+    seen: set = set()
+    out: list = []
+    for i, item in enumerate(items):
+        k = _map_item(item, field_name, i)
+        try:
+            if k in seen:
+                continue
+            seen.add(k)
+        except TypeError:
+            raise PrimitiveTypeError(f"items[{i}]['{field_name}'] is not hashable ({type(k).__name__}).",
+                                     hint="Dedupe on a scalar field (str/int/float).")
+        out.append(item)
+    return out
+
+
+def _sort_by(ctx, args, params):
+    items = _lst(args, "items")
+    field_name = _text(args, "field")
+    reverse = bool(params.get("desc", False))
+    for i, item in enumerate(items):
+        _map_item(item, field_name, i)
+    try:
+        return sorted(items, key=lambda it: it[field_name], reverse=reverse)
+    except TypeError:
+        raise PrimitiveTypeError(f"Field '{field_name}' has mixed/unorderable types.",
+                                 hint="Normalise the field's type before sorting.")
+
+
+def _join_lookup(ctx, args, params):
+    items = _lst(args, "items")
+    key_field = _text(args, "key")
+    table = args["table"]
+    if not isinstance(table, dict):
+        raise PrimitiveTypeError("'table' must be a map of key -> record.", hint="Pass the lookup map directly.")
+    out: list = []
+    for i, item in enumerate(items):
+        k = _map_item(item, key_field, i)
+        merged = dict(item)
+        rec = table.get(k)
+        if isinstance(rec, dict):
+            merged.update(rec)
+        elif rec is not None:
+            merged["value"] = rec
+        out.append(merged)
+    return out
+
+
+def _slice_list(ctx, args, params):
+    items = _lst(args, "items")
+    start = int(params.get("start", 0))
+    end = params.get("end")
+    return items[start:end]
+
+
+def _bool_agg(which):
+    def fn(ctx, args, params):
+        items = _lst(args, "items")
+        field_name = _text(args, "field")
+        vals = []
+        for i, item in enumerate(items):
+            v = _map_item(item, field_name, i)
+            if not isinstance(v, bool):
+                raise PrimitiveTypeError(f"items[{i}]['{field_name}'] must be bool, got {v!r}.",
+                                         hint="Produce booleans upstream (e.g. a comparison).")
+            vals.append(v)
+        return any(vals) if which == "any" else all(vals)
+    return fn
+
+
+# --- schema enforcement --------------------------------------------------------
+
+def _require_fields(ctx, args, params):
+    items = _lst(args, "items")
+    fields = args["fields"]
+    if not isinstance(fields, list) or not all(isinstance(f, str) for f in fields):
+        raise PrimitiveTypeError("'fields' must be a list of field-name strings.",
+                                 hint='e.g. ["user_id", "amount"].')
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise PrimitiveError(f"items[{i}] must be a map, got {type(item).__name__}.",
+                                 hint="Provide a list of objects.")
+        missing = [f for f in fields if f not in item]
+        if missing:
+            raise PrimitiveError(f"items[{i}] is missing required fields {missing}.",
+                                 hint=f"Every item must contain {fields}; clean or reject the batch.")
+    return True
+
+
+def _require_type(ctx, args, params):
+    from .types import check_literal
+    items = _lst(args, "items")
+    field_name = _text(args, "field")
+    expected = _text(args, "expected")
+    for i, item in enumerate(items):
+        v = _map_item(item, field_name, i)
+        if not check_literal(v, expected):
+            raise PrimitiveError(
+                f"items[{i}]['{field_name}'] expected {expected}, got {type(v).__name__}: {v!r}.",
+                hint=f"Coerce or clean '{field_name}' to {expected} before this step.")
+    return True
+
+
 # Registry ---------------------------------------------------------------------
 
 def _p(name, inputs, output, category, desc, func):
@@ -534,11 +717,22 @@ _PRIMITIVES = [
     _p("dict_build", [], "map", "data", "collect named args into a map", _dict_build),
     _p("list_build", [], "list", "data", "collect named args into a list (params.order)", _list_build),
     _p("coalesce", [("a", "any", True), ("b", "any", True)], "any", "data", "a if a is not null else b", _coalesce),
+    _p("filter_list", [("items", "list", True), ("field", "str", True), ("value", "any", True)], "list", "iteration", "keep items where field <op> value (params.op)", _filter_list),
+    _p("pluck", [("items", "list", True), ("field", "str", True)], "list", "iteration", "extract one field from each map", _pluck),
+    _p("group_sum", [("items", "list", True), ("key", "str", True), ("value", "str", True)], "map", "iteration", "sum a numeric field grouped by a key field", _group_sum),
+    _p("dedupe", [("items", "list", True), ("field", "str", True)], "list", "iteration", "drop later items with a duplicate field value", _dedupe),
+    _p("sort_by", [("items", "list", True), ("field", "str", True)], "list", "iteration", "sort maps by a field (params.desc)", _sort_by),
+    _p("join_lookup", [("items", "list", True), ("key", "str", True), ("table", "map", True)], "list", "iteration", "enrich each map from key->record table", _join_lookup),
+    _p("slice_list", [("items", "list", True)], "list", "iteration", "items[start:end] (params.start/end)", _slice_list),
+    _p("any_true", [("items", "list", True), ("field", "str", True)], "bool", "iteration", "any item's bool field is true", _bool_agg("any")),
+    _p("all_true", [("items", "list", True), ("field", "str", True)], "bool", "iteration", "all items' bool field are true", _bool_agg("all")),
     _p("require_nonempty", [("v", "any", True)], "any", "validation", "error if empty/null (params.name)", _require_nonempty),
     _p("validate_email", [("email", "str", True)], "str", "validation", "error if not a valid email", _validate_email),
     _p("check_stock", [("items", "list", True), ("inventory", "map", True)], "bool", "validation", "error if any item is out of stock", _check_stock),
     _p("assert_true", [("cond", "bool", True)], "bool", "validation", "error if false (params.message)", _assert_true),
     _p("fail_if", [("cond", "bool", True)], "bool", "validation", "error if true (params.message)", _fail_if),
+    _p("require_fields", [("items", "list", True), ("fields", "list", True)], "bool", "validation", "error if any map is missing required fields", _require_fields),
+    _p("require_type", [("items", "list", True), ("field", "str", True), ("expected", "str", True)], "bool", "validation", "error if a field's runtime type differs from expected", _require_type),
     _p("to_str", [("v", "any", True)], "str", "conversion", "stringify", _to_str),
     _p("to_int", [("v", "any", True)], "int", "conversion", "parse/truncate to int", _to_int),
     _p("to_float", [("v", "any", True)], "float", "conversion", "parse to float", _to_float),

@@ -1,10 +1,12 @@
 """Agent-facing API — the machine-readable construction interface.
 
-This is the boundary the AI agent drives; it speaks plain dicts/JSON
-(no source code, no MCP/HTTP transport in v0.1 — transport is a drop-in
-later, see docs/API.md).  Every method returns structured data an agent
-can act on, including validation errors *with repair hints* for the
-repair loop.
+This is the boundary the AI agent drives; it speaks plain dicts/JSON.
+Every method returns structured data an agent can act on, including
+validation errors *with repair hints* for the repair loop.
+
+Composition is first-class: an agent can validate a subgraph once,
+register it as a reusable component, and then invoke it as a single
+``op: "call"`` node from any application — the core token-saving move.
 
 Example repair loop::
 
@@ -13,8 +15,8 @@ Example repair loop::
     res = api.execute(app, inputs)
     while not res["ok"]:
         patch = api.diagnose(res)          # pinpoint + hint
-        app = api.patch(app, patch)        # structured edit
-        res = api.execute(app, inputs)
+        app = api.patch_app("order", patch["node"], {"args": {...}})
+        res = api.execute("order", inputs)
 """
 
 from __future__ import annotations
@@ -27,57 +29,116 @@ from .debugger import explain, render_graph_text
 from .engine import Engine
 from .primitives import list_primitives
 
+IR_VERSION = "0.2"
+
 
 class AgentAPI:
     def __init__(self):
         self._engine = Engine()
-        self._apps: dict[str, dict] = {}  # name -> program dict
+        self._apps: dict[str, dict] = {}        # name -> authored program
+        self._components: dict[str, dict] = {}  # name -> reusable subgraph
 
     # -- discovery -----------------------------------------------------
     def list_primitives(self) -> list[dict]:
         return list_primitives()
 
+    def list_apps(self) -> list[str]:
+        return sorted(self._apps)
+
+    def list_components(self) -> list[str]:
+        return sorted(self._components)
+
     def describe(self) -> dict:
         return {
             "platform": "agent-minimiser",
             "version": __version__,
-            "ir_version": "0.1",
+            "ir_version": IR_VERSION,
             "primitives": len(list_primitives()),
             "apps": sorted(self._apps),
+            "components": sorted(self._components),
         }
+
+    # -- internal ------------------------------------------------------
+    def _prepare(self, program: dict) -> dict:
+        """Deep copy and inject globally registered components.
+
+        App-local components win over global ones with the same name.
+        """
+        p = copy.deepcopy(program)
+        if self._components:
+            merged = dict(self._components)
+            merged.update(p.get("components") or {})
+            p["components"] = merged
+        return p
+
+    def _result(self, name: str, prepared: dict, v) -> dict:
+        return {"name": name, "valid": v.ok, "errors": v.errors, "program": prepared}
 
     # -- construction --------------------------------------------------
     def create_app(self, name: str, inputs: list, nodes: list, outputs: dict,
-                   description: str = "") -> dict:
+                   description: str = "", components: dict | None = None) -> dict:
         """Create (or replace) an application from structured parts."""
-        program = {"version": "0.1", "name": name, "description": description,
+        program = {"version": IR_VERSION, "name": name, "description": description,
                    "inputs": inputs, "nodes": nodes, "outputs": outputs}
+        if components:
+            program["components"] = copy.deepcopy(components)
         self._apps[name] = copy.deepcopy(program)
-        v = self._engine.validate(program)
-        return {"name": name, "valid": v.ok, "errors": v.errors, "program": program}
+        prepared = self._prepare(program)
+        return self._result(name, prepared, self._engine.validate(prepared))
 
     def load_app(self, program: dict) -> dict:
         name = program.get("name", "<unnamed>")
         self._apps[name] = copy.deepcopy(program)
-        v = self._engine.validate(program)
-        return {"name": name, "valid": v.ok, "errors": v.errors, "program": copy.deepcopy(program)}
+        prepared = self._prepare(program)
+        return self._result(name, prepared, self._engine.validate(prepared))
 
     def get_app(self, name: str) -> dict | None:
         return copy.deepcopy(self._apps.get(name))
 
     def patch_app(self, name: str, node_id: str, changes: dict) -> dict:
-        """Structured edit: merge ``changes`` into one node (e.g. fix an arg)."""
+        """Structured edit: merge ``changes`` into one node (the repair unit)."""
         program = self._apps.get(name)
         if program is None:
-            return {"valid": False, "errors": [{"node": node_id, "message": f"Unknown app {name!r}.", "hint": "create_app first."}]}
+            return {"valid": False, "errors": [{"node": node_id, "message": f"Unknown app {name!r}.",
+                                                "hint": "create_app or load_app first."}]}
         for node in program.get("nodes", []):
             if node["id"] == node_id:
                 node.update(copy.deepcopy(changes))
                 break
         else:
-            return {"valid": False, "errors": [{"node": node_id, "message": f"Unknown node {node_id!r}.", "hint": "List nodes via get_app."}]}
-        v = self._engine.validate(program)
-        return {"name": name, "valid": v.ok, "errors": v.errors, "program": copy.deepcopy(program)}
+            return {"valid": False, "errors": [{"node": node_id, "message": f"Unknown node {node_id!r}.",
+                                                "hint": "List nodes via get_app."}]}
+        prepared = self._prepare(program)
+        return self._result(name, prepared, self._engine.validate(prepared))
+
+    # -- composition ---------------------------------------------------
+    def register_component(self, name: str, inputs: list, nodes: list, outputs: dict,
+                           description: str = "") -> dict:
+        """Validate a subgraph and register it for reuse via ``op: "call"``."""
+        body = {"inputs": inputs, "nodes": nodes, "outputs": outputs, "description": description}
+        probe = {"version": IR_VERSION, "name": f"__component_probe__:{name}",
+                 "inputs": [], "nodes": [], "outputs": {},
+                 "components": {**self._components, name: body}}
+        v = self._engine.validate(probe)
+        if v.ok:
+            self._components[name] = copy.deepcopy(body)
+        return {"name": name, "valid": v.ok, "errors": v.errors,
+                "components": sorted(self._components)}
+
+    def register_app_as_component(self, app_name: str, component_name: str | None = None) -> dict:
+        """Promote an existing validated app into a reusable component."""
+        program = self._apps.get(app_name)
+        if program is None:
+            return {"valid": False, "errors": [{"node": None, "message": f"Unknown app {app_name!r}.",
+                                                "hint": "create_app or load_app first."}]}
+        name = component_name or app_name
+        # Keep any app-local components visible to the promoted component.
+        merged = dict(self._components)
+        merged.update(program.get("components") or {})
+        self._components = merged
+        return self.register_component(
+            name, program.get("inputs", []), program.get("nodes", []),
+            program.get("outputs", {}), program.get("description", ""))
 
     # -- execution -----------------------------------------------------
     def validate(self, program: dict | str) -> dict:
@@ -86,16 +147,18 @@ class AgentAPI:
             program = self._apps.get(name)
             if program is None:
                 return {"valid": False, "errors": [{"node": None, "message": f"Unknown app {name!r}.", "hint": ""}]}
-        v = self._engine.validate(program)
+        prepared = self._prepare(program)
+        v = self._engine.validate(prepared)
         return {"valid": v.ok, "errors": v.errors}
 
     def execute(self, program: dict | str, inputs: dict | None = None, state: dict | None = None) -> dict:
         if isinstance(program, str):
             program = self._apps[program]
-        result = self._engine.execute(program, inputs, state)
+        prepared = self._prepare(program)
+        result = self._engine.execute(prepared, inputs, state)
         d = result.to_dict()
-        d["explains"] = explain(result, inputs, program.get("name", ""))
-        d["graph"] = render_graph_text(program)
+        d["explains"] = explain(result, inputs, prepared.get("name", ""))
+        d["graph"] = render_graph_text(prepared)
         return d
 
     def diagnose(self, execution: dict) -> dict:
@@ -104,13 +167,37 @@ class AgentAPI:
             return {"node": None, "message": "", "hint": "", "action": "none"}
         err = execution.get("error") or {}
         trace = execution.get("trace") or []
-        failed = next((t for t in trace if t["status"] == "error"), None)
+
+        # Static validation halts before any trace exists; surface the first
+        # concrete error (with its hint) so the agent can repair immediately.
+        if err.get("kind") == "validation":
+            verrs = execution.get("validation_errors") or []
+            first = verrs[0] if verrs else {}
+            return {
+                "node": first.get("node"),
+                "message": first.get("message", err.get("message", "")),
+                "hint": first.get("hint", ""),
+                "action": "create_app",
+                "errors": verrs,
+            }
+
+        def find_failed(nodes):
+            for t in nodes:
+                if t["status"] == "error":
+                    return t
+                found = find_failed(t.get("children") or [])
+                if found:
+                    return found
+            return None
+
+        failed = find_failed(trace) or {}
         return {
-            "node": err.get("node") or (failed or {}).get("id"),
+            "node": err.get("node") or failed.get("id"),
             "message": err.get("message", ""),
-            "hint": err.get("hint") or (failed or {}).get("hint", ""),
-            "action": "patch_node" if err.get("kind") == "runtime"
-                      else ("create_app" if err.get("kind") == "validation" else "fix_inputs"),
+            "hint": err.get("hint") or failed.get("hint", ""),
+            "component": err.get("component"),
+            "inner_node": err.get("inner_node"),
+            "action": "patch_node" if err.get("kind") == "runtime" else "fix_inputs",
         }
 
     # -- serialization -------------------------------------------------

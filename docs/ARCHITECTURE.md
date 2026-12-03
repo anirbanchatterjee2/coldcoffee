@@ -1,10 +1,16 @@
 # Agent Minimiser — Architecture Document
 
-Status: **Phase 2 complete (minimal vertical slice).** Phase 1 (research +
-design) and Phase 2 (minimal engine) are implemented and tested. Phase 3
-(agent API) is partially implemented. Phases 4–6 are designed but not yet
-built. Every claim below is tagged **IMPLEMENTED**, **PARTIAL**, or
-**FUTURE** so implemented and proposed capabilities are never conflated.
+Status: **Phase 3 complete for the OSS slice (MCP + composition).**
+Phase 1 (research + design), Phase 2 (minimal engine), and the Phase 3
+core (agent API, MCP server, subgraph composition, repair loop) are
+implemented and tested. Phase 4 (human interface) is partial. Phases 5–6
+are designed but not built. Every claim below is tagged **IMPLEMENTED**,
+**PARTIAL**, or **FUTURE** so implemented and proposed capabilities are
+never conflated.
+
+Positioning: Coldcoffee is a **deterministic, statically validated
+execution VM for agent-authored workflows** — not a language and not a
+token compressor. See `docs/POSITIONING.md`.
 
 ## The thesis
 
@@ -83,32 +89,35 @@ risk is in the edges (types, error recovery, versioning), not the core.
 ## Smallest architecture that proves the thesis
 
 A **modular monolith in Python** (no services, no build system, no
-network): five modules forming a pipeline
+network): modules forming a pipeline
 
 ```
-AgentAPI → IR dict → validate_program → Engine (trace) → explain()
-                primitive registry (pure, verified, typed)
+MCP client ─┐
+            ├→ AgentAPI → IR dict → validate_program → Engine (trace) → explain()
+Python ─────┘                     primitive registry (66 verified, typed)
+                                  component registry (reusable subgraphs)
 ```
 
-plus a JSON-file CLI as the transport stand-in. That is the whole of
-v0.1: ~1,500 lines, 24 tests, 1 demo, 1 benchmark. If the thesis were
-wrong, this is where it would fall over — it doesn't.
+The MCP stdio server is the distribution channel; the CLI is a local
+driver. That is the whole of the slice: ~2,650 lines of Python, 55 tests,
+2 demos, 1 repair demo, 1 benchmark. If the thesis were wrong, this is
+where it would fall over — it doesn't.
 
 ## Component map (all seven project components)
 
-| Project component | v0.1 status | Where | Notes |
+| Project component | Status | Where | Notes |
 |---|---|---|---|
-| 1. Agent Interface | PARTIAL (in-process dict API + JSON CLI) | `agent_minimiser/agent_api.py`, `cli.py` | MCP/HTTP transport = FUTURE (designed seam: every method already returns plain JSON-able data) |
-| 2. IR | IMPLEMENTED (v0.1) | `ir.py`, `docs/IR_SPEC.md` | Linear SSA list + guards; versioned `"0.1"` |
-| 3. Validation/Verification | IMPLEMENTED (static; runtime via primitive errors) | `ir.py` + `engine.py` | 6 check classes; no formal proofs in v0.1 (FUTURE) |
-| 4. Execution Engine | IMPLEMENTED (deterministic interpreter) | `engine.py` | JIT/parallel/graph scheduling = FUTURE |
-| 5. Primitive Library | IMPLEMENTED (55 primitives, 9 categories) | `primitives.py`, `docs/PRIMITIVES.md` | File/network/DB primitives = FUTURE (capability seam reserved) |
-| 6. Semantic Debugger | PARTIAL (narrative + text graph) | `debugger.py` | Web explorer / graphviz = FUTURE |
-| 7. Application Management | PARTIAL (in-memory registry, patch, rollback-by-replace) | `agent_api.py` | Persistent store, versioning, deploy = FUTURE |
+| 1. Agent Interface | **IMPLEMENTED** (MCP stdio + Python API + CLI) | `mcp_server.py`, `agent_api.py`, `cli.py` | MCP is the primary OSS channel; HTTP transport = FUTURE |
+| 2. IR | **IMPLEMENTED** (v0.2) | `ir.py`, `docs/IR_SPEC.md` | Linear SSA list + guards + `components`/`call`; versions `"0.1"`/`"0.2"` |
+| 3. Validation/Verification | **IMPLEMENTED** (static; runtime via primitive errors) | `ir.py` + `engine.py` | Unknown op/ref/id/arg/type/component/output/cycle checks; formal proofs = FUTURE |
+| 4. Execution Engine | **IMPLEMENTED** (deterministic interpreter + nested component calls) | `engine.py` | JIT/parallel/graph scheduling = FUTURE |
+| 5. Primitive Library | **IMPLEMENTED** (66 primitives, 10 categories) | `primitives.py`, `docs/PRIMITIVES.md` | File/network/DB primitives = FUTURE (capability seam reserved) |
+| 6. Semantic Debugger | **PARTIAL** (nested narrative + text graph) | `debugger.py` | Web explorer / graphviz = FUTURE |
+| 7. Application Management | **PARTIAL** (in-memory registry, patch, component promotion) | `agent_api.py` | Persistent store, versioning, deploy = FUTURE |
 
-OS integration (component D of the brief) is **FUTURE by design**: v0.1
-runs above the OS as an ordinary Python process with zero capabilities —
-the safest possible boundary — and the primitive registry reserves a
+OS integration (component D of the brief) is **FUTURE by design**: the
+VM runs above the OS as an ordinary Python process with zero capabilities
+— the safest possible boundary — and the primitive registry reserves a
 `capability` field for the Phase 5 design.
 
 ## Why Python for the prototype (and Rust later)
