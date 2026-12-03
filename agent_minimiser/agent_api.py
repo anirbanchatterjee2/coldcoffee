@@ -132,13 +132,23 @@ class AgentAPI:
             return {"valid": False, "errors": [{"node": None, "message": f"Unknown app {app_name!r}.",
                                                 "hint": "create_app or load_app first."}]}
         name = component_name or app_name
-        # Keep any app-local components visible to the promoted component.
-        merged = dict(self._components)
-        merged.update(program.get("components") or {})
-        self._components = merged
-        return self.register_component(
-            name, program.get("inputs", []), program.get("nodes", []),
-            program.get("outputs", {}), program.get("description", ""))
+        local = program.get("components") or {}
+        body = {"inputs": program.get("inputs", []), "nodes": program.get("nodes", []),
+                "outputs": program.get("outputs", {}), "description": program.get("description", "")}
+        # Validate before mutating the registry: app-local components must
+        # remain visible to the promoted body, but a failed promotion must
+        # not leak partial state.
+        probe = {"version": IR_VERSION, "name": f"__component_probe__:{name}",
+                 "inputs": [], "nodes": [], "outputs": {},
+                 "components": {**self._components, **local, name: body}}
+        v = self._engine.validate(probe)
+        if v.ok:
+            merged = dict(self._components)
+            merged.update(local)
+            merged[name] = copy.deepcopy(body)
+            self._components = merged
+        return {"name": name, "valid": v.ok, "errors": v.errors,
+                "components": sorted(self._components)}
 
     # -- execution -----------------------------------------------------
     def validate(self, program: dict | str) -> dict:

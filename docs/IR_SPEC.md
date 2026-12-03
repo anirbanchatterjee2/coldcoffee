@@ -75,7 +75,8 @@ Invoke one as a node:
 Call semantics:
 
 1. `args` are resolved and bound to the component's declared inputs
-   (required inputs must be supplied; unknown args are rejected).
+   (required inputs must be supplied; optional inputs fall back to their
+   declared `default`; unknown args are rejected).
 2. The component body executes in a fresh environment but **shares the
    engine context**, so `state_set` / `emit` inside a component affect the
    caller's state and events.

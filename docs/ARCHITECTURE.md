@@ -99,7 +99,7 @@ Python ─────┘                     primitive registry (66 verified, t
 ```
 
 The MCP stdio server is the distribution channel; the CLI is a local
-driver. That is the whole of the slice: ~2,650 lines of Python, 55 tests,
+driver. That is the whole of the slice: ~2,650 lines of Python, 56 tests,
 2 demos, 1 repair demo, 1 benchmark. If the thesis were wrong, this is
 where it would fall over — it doesn't.
 
