@@ -112,6 +112,7 @@ Read `docs/BENCHMARK.md` for the measured trade-offs.
 ## Docs
 
 - `docs/POSITIONING.md` — why this exists, how it compares, OSS strategy
+- `docs/FUNDING_BRIEF.md` — plain-language problem, solution, and funding case for decision makers
 - `docs/ARCHITECTURE.md` — feasibility, overlap, novelty, hardest problems
 - `docs/IR_SPEC.md` — IR v0.2 schema, components, execution semantics
 - `docs/PRIMITIVES.md` — typed primitive catalogue
