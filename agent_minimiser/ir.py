@@ -49,7 +49,7 @@ IR_VERSIONS = ("0.1", "0.2")
 CALL_OP = "call"
 
 # Ops that legitimately accept args beyond their declared signature.
-VARIADIC_OPS = {"dict_build", "list_build", "template", "emit", "get_field", "map_lookup"}
+VARIADIC_OPS = {"dict_build", "list_build", "template", "emit"}
 
 
 class ValidationResult:

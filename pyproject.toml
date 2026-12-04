@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agent-minimiser"
 version = "0.2.0"
-description = "Agent-native software construction and execution platform (Phase 2 minimal vertical slice)"
+description = "A deterministic, statically validated execution VM for agent-authored workflows."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

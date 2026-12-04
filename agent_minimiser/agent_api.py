@@ -163,7 +163,20 @@ class AgentAPI:
 
     def execute(self, program: dict | str, inputs: dict | None = None, state: dict | None = None) -> dict:
         if isinstance(program, str):
-            program = self._apps[program]
+            name = program
+            program = self._apps.get(name)
+            if program is None:
+                # Consistent with validate(): unknown apps are structured
+                # results, not exceptions, so a repair loop never crashes.
+                return {
+                    "ok": False, "program": name, "outputs": {},
+                    "error": {"kind": "usage", "node": None,
+                              "message": f"Unknown app {name!r}.",
+                              "hint": "Use list_apps, or load_app/create_app first."},
+                    "validation_errors": [], "events": [], "state": {},
+                    "duration_ms": 0.0, "trace": [],
+                    "explains": f"Unknown app {name!r}.", "graph": "",
+                }
         prepared = self._prepare(program)
         result = self._engine.execute(prepared, inputs, state)
         d = result.to_dict()

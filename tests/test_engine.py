@@ -141,3 +141,33 @@ def test_explain_mentions_failure_and_hint():
     result = engine.execute(build_order_program(), inputs)
     text = explain(result, inputs, "order_processing")
     assert "failed" in text and "What to change" in text and "n_email" in text
+
+
+def test_execute_unknown_app_is_structured_not_raised():
+    api = AgentAPI()
+    res = api.execute("never_registered", SAMPLE_INPUTS)
+    assert res["ok"] is False
+    assert res["error"]["kind"] == "usage"
+    assert "never_registered" in res["error"]["message"]
+    assert res["trace"] == [] and res["outputs"] == {}
+    # The error is diagnosable like any other failure.
+    diag = api.diagnose(res)
+    assert diag["action"] == "fix_inputs" and diag["hint"]
+
+
+def test_validate_rejects_unknown_optional_arg_typo():
+    program = {
+        "version": "0.2", "name": "lookup",
+        "inputs": [{"name": "m", "type": "map"}],
+        "nodes": [{"id": "n", "op": "get_field",
+                   "args": {"m": {"input": "m"}, "field": {"const": "x"},
+                            "defualt": {"const": 1}}}],
+        "outputs": {"v": {"ref": "n"}},
+    }
+    v = engine.validate(program)
+    assert not v.ok
+    assert any("unknown arg 'defualt'" in e["message"] for e in v.errors)
+
+    program["nodes"][0]["args"] = {"m": {"input": "m"}, "field": {"const": "x"},
+                                   "default": {"const": 1}}
+    assert engine.validate(program).ok

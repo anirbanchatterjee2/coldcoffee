@@ -1,4 +1,4 @@
-"""Type system for Agent Minimiser IR (Phase 2 minimal slice).
+"""Type system for the Coldcoffee / Agent Minimiser IR (v0.2).
 
 Types are deliberately small: a closed set of nominal types with
 numeric promotion and an `any` escape hatch.  A richer structural type
@@ -8,7 +8,7 @@ system (generics, unions, records) is a future-work item; see
 
 from __future__ import annotations
 
-# Closed universe of v0.1 types.
+# Closed universe of IR types.
 TYPES = (
     "str",
     "int",

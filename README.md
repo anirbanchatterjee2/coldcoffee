@@ -28,7 +28,7 @@ tracebacks. Coldcoffee replaces that loop with:
 
 ```bash
 pip install -e .[dev]
-python -m pytest tests -q                 # 56 tests
+python -m pytest tests -q                 # 59 tests
 python -m agent_minimiser.cli list        # 66 typed primitives
 python -m agent_minimiser.cli demo        # order processing
 python -m agent_minimiser.cli pipeline    # branching ETL + components
@@ -125,7 +125,7 @@ Read `docs/BENCHMARK.md` for the measured trade-offs.
 agent_minimiser/   ir, types, primitives, engine, debugger, agent_api, mcp_server, cli, benchmark
 examples/          pipeline.json, pipeline_broken.json, order_processing.json,
                    *_baseline.py, repair_demo.py, inputs
-tests/             engine, primitives, composition, pipeline, MCP, demo (56 tests)
+tests/             engine, primitives, composition, pipeline, MCP, demo (59 tests)
 docs/              positioning, architecture, IR spec, primitives, API, benchmark, roadmap
 ```
 

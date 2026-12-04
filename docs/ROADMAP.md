@@ -17,7 +17,7 @@ tests exist and pass (`python -m pytest`), not merely "written."
 - [x] Primitive registry — 66 primitives, 10 categories (`primitives.py`)
 - [x] Static validation, 8+ check classes (`ir.py`)
 - [x] Deterministic execution engine + traces (`engine.py`)
-- [x] Test suite — 56 tests (`tests/`)
+- [x] Test suite — 59 tests (`tests/`)
 - [x] Working demos: order processing + purchase pipeline (`examples/`)
 
 ## Phase 3 — Agent Integration ✅ DONE (OSS slice)
